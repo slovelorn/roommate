@@ -1,11 +1,13 @@
 package app;
 
 import java.awt.BorderLayout;
+import java.awt.Component;
 import java.awt.FlowLayout;
 import java.awt.GridLayout;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -15,21 +17,34 @@ import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JTable;
 import javax.swing.JTextArea;
+import javax.swing.SwingConstants;
+import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.DefaultTableModel;
 
 import logic.SettlementEngine;
 import model.Purchase;
 
 /**
- * [정산] 탭.
- * 아직 정산되지 않은 구매 기록만으로 개인별 지출 현황(1/N 기준)과 최소 송금 정산 결과를 보여준다.
- * 송금을 마친 뒤 [정산 완료 처리]를 누르면 현재 기록들이 정산 완료로 표시되어 다음 정산부터 제외된다.
+ * [정산] 탭 — 물품별 선택 정산.
+ * - 위 : 아직 정산되지 않은 구매 기록 목록 (체크박스로 정산할 기록 선택, 기본 전체 선택)
+ * - 아래 : 선택한 기록만으로 계산한 개인별 지출 현황과 최소 송금 결과 (체크를 바꿀 때마다 바로 다시 계산)
+ * 송금을 마친 뒤 [선택한 N건 정산 완료 처리]를 누르면 선택한 기록만 정산 완료로 표시되고,
+ * 선택하지 않은 기록은 다음 정산에 남는다.
  */
 public class SettlementPanel extends JPanel implements Refreshable {
+
+    private static final int CHECK_COLUMN = 0;
 
     private AppData data;
     private Runnable onDataChanged;
 
+    private DefaultTableModel tableModel;
+    private JTable table;
+    private List<Purchase> rowPurchases = new ArrayList<>(); // 표의 각 행에 해당하는 미정산 기록
+
+    private JLabel selectionLabel = new JLabel(" ");
     private JLabel infoLabel = new JLabel(" ");
     private JTextArea paidArea = new JTextArea();
     private JTextArea transactionArea = new JTextArea();
@@ -39,115 +54,196 @@ public class SettlementPanel extends JPanel implements Refreshable {
         this.data = data;
         this.onDataChanged = onDataChanged;
 
-        setLayout(new BorderLayout(0, 10));
+        setLayout(new BorderLayout(0, 8));
         setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
 
-        JPanel top = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        JButton settleButton = new JButton("정산하기");
-        settleButton.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                settle();
-            }
-        });
+        JPanel center = new JPanel(new GridLayout(2, 1, 0, 8));
+        center.add(createSelectionPanel());
+        center.add(createResultPanel());
+
+        JPanel bottom = new JPanel(new FlowLayout(FlowLayout.LEFT));
         completeButton.addActionListener(new ActionListener() {
             @Override
             public void actionPerformed(ActionEvent e) {
                 completeSettlement();
             }
         });
-        top.add(settleButton);
-        top.add(completeButton);
-        top.add(infoLabel);
+        bottom.add(completeButton);
+        bottom.add(infoLabel);
 
+        add(center, BorderLayout.CENTER);
+        add(bottom, BorderLayout.SOUTH);
+    }
+
+    /** 정산할 기록을 고르는 표 */
+    private JPanel createSelectionPanel() {
+        String[] columns = {"정산", "구매일", "품목", "구매자", "금액(원)", "참여자"};
+        tableModel = new DefaultTableModel(columns, 0) {
+            @Override
+            public boolean isCellEditable(int row, int column) {
+                return column == CHECK_COLUMN; // 체크박스만 바꿀 수 있음
+            }
+
+            @Override
+            public Class<?> getColumnClass(int column) {
+                if (column == CHECK_COLUMN) {
+                    return Boolean.class;
+                }
+                return column == 4 ? Integer.class : String.class;
+            }
+        };
+        tableModel.addTableModelListener(e -> settle()); // 체크를 바꿀 때마다 바로 다시 계산
+
+        table = new JTable(tableModel);
+        table.setRowSelectionAllowed(false);
+        table.getColumnModel().getColumn(CHECK_COLUMN).setMaxWidth(45);
+        table.setDefaultRenderer(Integer.class, new DefaultTableCellRenderer() {
+            @Override
+            public Component getTableCellRendererComponent(JTable t, Object value, boolean isSelected,
+                                                           boolean hasFocus, int row, int column) {
+                super.getTableCellRendererComponent(t, value, isSelected, hasFocus, row, column);
+                setHorizontalAlignment(SwingConstants.RIGHT);
+                setText(String.format("%,d", (Integer) value)); // 금액 쉼표
+                return this;
+            }
+        });
+
+        JButton selectAllButton = new JButton("전체 선택");
+        selectAllButton.addActionListener(new ActionListener() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                setAllChecked(true);
+            }
+        });
+        JButton clearButton = new JButton("전체 해제");
+        clearButton.addActionListener(new ActionListener() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                setAllChecked(false);
+            }
+        });
+
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        buttons.add(selectAllButton);
+        buttons.add(clearButton);
+        buttons.add(selectionLabel);
+
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.setBorder(BorderFactory.createTitledBorder("정산할 기록 선택 (미정산 기록)"));
+        panel.add(new JScrollPane(table), BorderLayout.CENTER);
+        panel.add(buttons, BorderLayout.SOUTH);
+        return panel;
+    }
+
+    /** 선택한 기록으로 계산한 결과 */
+    private JPanel createResultPanel() {
         paidArea.setEditable(false);
         transactionArea.setEditable(false);
 
         JScrollPane paidScroll = new JScrollPane(paidArea);
-        paidScroll.setBorder(BorderFactory.createTitledBorder("개인별 지출 현황 (미정산 기록, 1/N 기준)"));
+        paidScroll.setBorder(BorderFactory.createTitledBorder("개인별 지출 현황 (선택한 기록 기준)"));
         JScrollPane transactionScroll = new JScrollPane(transactionArea);
         transactionScroll.setBorder(BorderFactory.createTitledBorder("최소 송금 정산 결과"));
 
-        JPanel center = new JPanel(new GridLayout(2, 1, 0, 10));
-        center.add(paidScroll);
-        center.add(transactionScroll);
-
-        add(top, BorderLayout.NORTH);
-        add(center, BorderLayout.CENTER);
+        JPanel panel = new JPanel(new GridLayout(1, 2, 8, 0));
+        panel.add(paidScroll);
+        panel.add(transactionScroll);
+        return panel;
     }
 
+    private void setAllChecked(boolean checked) {
+        if (table.isEditing()) {
+            table.getCellEditor().stopCellEditing();
+        }
+        for (int row = 0; row < tableModel.getRowCount(); row++) {
+            tableModel.setValueAt(checked, row, CHECK_COLUMN);
+        }
+    }
+
+    /** 체크한 기록 목록 */
+    private List<Purchase> getCheckedPurchases() {
+        List<Purchase> result = new ArrayList<>();
+        for (int row = 0; row < tableModel.getRowCount(); row++) {
+            if (Boolean.TRUE.equals(tableModel.getValueAt(row, CHECK_COLUMN))) {
+                result.add(rowPurchases.get(row));
+            }
+        }
+        return result;
+    }
+
+    /** 선택한 기록만으로 개인별 지출 현황과 송금 결과를 계산해 보여 준다. */
     private void settle() {
         paidArea.setText("");
         transactionArea.setText("");
+        completeButton.setEnabled(false);
 
         List<String> members = data.getMembers();
-        List<Purchase> unsettled = data.getUnsettledPurchases();
-        updateInfo(unsettled);
-        completeButton.setEnabled(false);
+        List<Purchase> selected = getCheckedPurchases();
+        selectionLabel.setText("   선택 " + selected.size() + "건 / " + String.format("%,d", total(selected)) + "원");
+        completeButton.setText("선택한 " + selected.size() + "건 정산 완료 처리");
 
         if (members.size() < 2) {
             paidArea.setText("정산하려면 룸메이트가 2명 이상 등록되어 있어야 합니다.");
             return;
         }
-        if (unsettled.isEmpty()) {
+        if (rowPurchases.isEmpty()) {
             paidArea.setText("정산할 구매 기록이 없습니다. (모든 기록이 정산 완료 상태입니다)");
             return;
         }
+        if (selected.isEmpty()) {
+            paidArea.setText("위 목록에서 정산할 기록을 선택하세요.");
+            return;
+        }
 
-        Map<String, Integer> paid = SettlementEngine.calculatePaid(unsettled, members);
-        Map<String, Integer> shouldPay = SettlementEngine.calculateShouldPay(unsettled, members);
+        Map<String, Integer> paid = SettlementEngine.calculatePaid(selected, members);
+        Map<String, Integer> shouldPay = SettlementEngine.calculateShouldPay(selected, members);
 
         StringBuilder sb = new StringBuilder();
         for (String m : members) {
             sb.append(m).append(" : 낸 금액 ").append(String.format("%,d", paid.get(m)))
-              .append("원 / 부담해야 할 금액 ").append(String.format("%,d", shouldPay.get(m))).append("원\n");
+              .append("원 / 부담할 금액 ").append(String.format("%,d", shouldPay.get(m))).append("원\n");
         }
+        sb.append("\n※ 부담할 금액 = 각 구매 금액을 그 구매의 참여자 수로 나눈 금액의 합");
         paidArea.setText(sb.toString());
 
-        List<SettlementEngine.Transaction> transactions = SettlementEngine.settleMinCashFlow(unsettled, members);
+        List<SettlementEngine.Transaction> transactions = SettlementEngine.settleMinCashFlow(selected, members);
         if (transactions.isEmpty()) {
-            transactionArea.setText("보낼 금액이 없습니다. (모두 같은 금액을 부담한 상태)");
+            transactionArea.setText("보낼 금액이 없습니다. (각자 부담할 금액만큼 이미 낸 상태)");
         } else {
             StringBuilder tb = new StringBuilder("총 " + transactions.size() + "건\n\n");
             for (SettlementEngine.Transaction t : transactions) {
                 tb.append(t.from).append(" → ").append(t.to).append(" : ")
                   .append(String.format("%,d", t.amount)).append("원\n");
             }
-            tb.append("\n송금을 모두 마쳤다면 [정산 완료 처리]를 눌러 주세요.");
+            tb.append("\n송금을 모두 마쳤다면 아래 [정산 완료 처리]를 눌러 주세요.");
             transactionArea.setText(tb.toString());
         }
         completeButton.setEnabled(true);
     }
 
-    /** 현재 미정산 기록을 모두 정산 완료로 표시한다. 다음 정산부터는 그 이후 기록만 계산된다. */
+    /** 선택한 기록만 정산 완료로 표시한다. 선택하지 않은 기록은 다음 정산에 남는다. */
     private void completeSettlement() {
-        List<Purchase> unsettled = data.getUnsettledPurchases();
-        if (unsettled.isEmpty()) {
+        List<Purchase> selected = getCheckedPurchases();
+        if (selected.isEmpty()) {
             return;
         }
-        int answer = JOptionPane.showConfirmDialog(this,
-                "미정산 구매 기록 " + unsettled.size() + "건(총 " + String.format("%,d", total(unsettled))
-                        + "원)을 정산 완료로 처리할까요?\n\n"
-                        + "위 송금이 모두 끝난 뒤에 눌러 주세요.\n처리한 기록은 다음 정산부터 금액 계산에서 제외됩니다.",
-                "정산 완료 확인", JOptionPane.YES_NO_OPTION);
+        int remaining = rowPurchases.size() - selected.size();
+        String message = "선택한 구매 기록 " + selected.size() + "건(총 " + String.format("%,d", total(selected))
+                + "원)을 정산 완료로 처리할까요?\n\n위 송금이 모두 끝난 뒤에 눌러 주세요.";
+        if (remaining > 0) {
+            message += "\n선택하지 않은 " + remaining + "건은 다음 정산에 남습니다.";
+        }
+        int answer = JOptionPane.showConfirmDialog(this, message, "정산 완료 확인", JOptionPane.YES_NO_OPTION);
         if (answer != JOptionPane.YES_OPTION) {
             return;
         }
-        int count = data.settleAll(LocalDate.now());
+        int count = data.settle(selected, LocalDate.now());
         if (count < 0) {
-            settle(); // DB 연결 문제로 처리하지 못함 (안내는 MainFrame에서 표시)
-            return;
+            return; // DB 연결 문제로 처리하지 못함 (안내는 MainFrame에서 표시)
         }
         JOptionPane.showMessageDialog(this, count + "건을 정산 완료로 처리했습니다.");
-        settle();
+        refresh();
         onDataChanged.run();
-    }
-
-    private void updateInfo(List<Purchase> unsettled) {
-        LocalDate last = data.getLastSettledDate();
-        String lastText = (last == null) ? "정산 이력 없음" : "마지막 정산일 " + last;
-        infoLabel.setText("   정산 대상: 미정산 " + unsettled.size() + "건 (" + String.format("%,d", total(unsettled))
-                + "원)   |   " + lastText);
     }
 
     private int total(List<Purchase> purchases) {
@@ -158,8 +254,20 @@ public class SettlementPanel extends JPanel implements Refreshable {
         return sum;
     }
 
+    /** 미정산 기록 목록을 다시 불러오고 모두 선택된 상태로 계산한다. */
     @Override
     public void refresh() {
+        if (table.isEditing()) {
+            table.getCellEditor().stopCellEditing();
+        }
+        rowPurchases = data.getUnsettledPurchasesSortedByDate();
+        tableModel.setRowCount(0);
+        for (Purchase p : rowPurchases) {
+            tableModel.addRow(new Object[]{Boolean.TRUE, p.getDate().toString(), p.getItemName(), p.getBuyer(),
+                    p.getCost(), PurchasePanel.participantsText(p, data.getMembers())});
+        }
+        LocalDate last = data.getLastSettledDate();
+        infoLabel.setText("   마지막 정산일 : " + (last == null ? "없음" : last.toString()));
         settle();
     }
 }

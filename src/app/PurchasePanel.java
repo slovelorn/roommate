@@ -12,7 +12,9 @@ import java.awt.event.MouseEvent;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -37,7 +39,7 @@ import model.Purchase;
 /**
  * [구매 기록] 탭.
  * - 맨 위 : 말로 입력하기 (LLM이 문장을 분석해 아래 입력 폼을 자동으로 채움, llm 패키지)
- * - 가운데 : 구매 기록 입력 폼 (품목·구매자는 콤보박스로 선택)
+ * - 가운데 : 구매 기록 입력 폼 (품목·구매자는 콤보박스, 물품을 함께 쓰는 사람(참여자)은 체크박스로 선택)
  * - 아래 : 전체 구매 기록 표 (JTable, 열 제목을 클릭하면 정렬)
  *
  * 삭제 방식 : [선택]을 누르면 표 맨 앞에 체크박스 열이 나타나고, 하나 이상 체크하면 [선택 삭제 (N)] 버튼이 나타난다.
@@ -52,6 +54,10 @@ public class PurchasePanel extends JPanel implements Refreshable {
     private JComboBox<String> buyerCombo = new JComboBox<>();
     private JTextField costField = new JTextField(8);
     private JTextField dateField = new JTextField(10);
+
+    // 참여자(이 물품을 함께 쓰고 금액을 나눠 낼 사람) 선택 : 룸메이트마다 체크박스 하나 (기본 전원 체크)
+    private JPanel participantBoxPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+    private Map<String, JCheckBox> participantBoxes = new LinkedHashMap<>();
 
     private static final int CHECK_COLUMN = 0;   // 체크박스 열 번호
     private static final Color CHECKED_BACKGROUND = new Color(255, 228, 228);
@@ -99,7 +105,7 @@ public class PurchasePanel extends JPanel implements Refreshable {
     }
 
     private JPanel createFormPanel() {
-        JPanel form = new JPanel(new GridLayout(2, 1));
+        JPanel form = new JPanel(new GridLayout(3, 1));
         form.setBorder(BorderFactory.createTitledBorder("구매 기록 입력"));
 
         JPanel row1 = new JPanel(new FlowLayout(FlowLayout.LEFT));
@@ -124,12 +130,27 @@ public class PurchasePanel extends JPanel implements Refreshable {
         row2.add(addButton);
 
         form.add(row1);
+        JPanel participantRow = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        participantRow.add(new JLabel("사용하는 사람"));
+        participantRow.add(participantBoxPanel);
+        JButton allButton = new JButton("전원");
+        allButton.addActionListener(new ActionListener() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                for (JCheckBox box : participantBoxes.values()) {
+                    box.setSelected(true);
+                }
+            }
+        });
+        participantRow.add(allButton);
+
+        form.add(participantRow);
         form.add(row2);
         return form;
     }
 
     private JPanel createTablePanel() {
-        String[] columns = {"선택", "구매일", "품목", "구매자", "금액(원)", "정산"};
+        String[] columns = {"선택", "구매일", "품목", "구매자", "금액(원)", "참여자", "정산"};
         tableModel = new DefaultTableModel(columns, 0) {
             @Override
             public boolean isCellEditable(int row, int column) {
@@ -325,10 +346,23 @@ public class PurchasePanel extends JPanel implements Refreshable {
             return;
         }
 
-        if (!data.addPurchase(new Purchase(itemName, buyer, cost, date))) {
+        List<String> participants = new ArrayList<>();
+        for (Map.Entry<String, JCheckBox> entry : participantBoxes.entrySet()) {
+            if (entry.getValue().isSelected()) {
+                participants.add(entry.getKey());
+            }
+        }
+        if (participants.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "이 물품을 사용하는 사람을 한 명 이상 선택하세요.");
+            return;
+        }
+
+        // 참여자를 이름으로 저장 → 나중에 들어온 룸메이트는 이전 구매를 부담하지 않음
+        if (!data.addPurchase(new Purchase(itemName, buyer, cost, date, participants))) {
             return; // DB 연결 문제로 막힘 : 입력한 내용은 그대로 둠
         }
         refresh();
+        refreshParticipantBoxes(true); // 다음 입력을 위해 다시 전원 선택
         costField.setText("");
         dateField.setText(LocalDate.now().toString());
         nlInputPanel.clear();
@@ -409,6 +443,7 @@ public class PurchasePanel extends JPanel implements Refreshable {
         if (selectedBuyer != null) {
             buyerCombo.setSelectedItem(selectedBuyer);
         }
+        refreshParticipantBoxes(false);
 
         if (dateField.getText().isBlank()) {
             dateField.setText(LocalDate.now().toString()); // 기본값: 오늘 날짜
@@ -417,13 +452,40 @@ public class PurchasePanel extends JPanel implements Refreshable {
         setSelectMode(false);
     }
 
+    /**
+     * 룸메이트 목록에 맞춰 참여자 체크박스를 다시 만든다.
+     * @param selectAll true면 모두 체크, false면 기존 체크 상태 유지 (새로 등록된 룸메이트는 체크)
+     */
+    private void refreshParticipantBoxes(boolean selectAll) {
+        Map<String, JCheckBox> old = participantBoxes;
+        participantBoxes = new LinkedHashMap<>();
+        participantBoxPanel.removeAll();
+        for (String m : data.getMembers()) {
+            boolean checked = selectAll || !old.containsKey(m) || old.get(m).isSelected();
+            JCheckBox box = new JCheckBox(m, checked);
+            participantBoxes.put(m, box);
+            participantBoxPanel.add(box);
+        }
+        participantBoxPanel.revalidate();
+        participantBoxPanel.repaint();
+    }
+
+    /** 표에 보여 줄 참여자 : 전원이면 "전원", 아니면 이름을 · 로 연결 */
+    static String participantsText(Purchase p, List<String> members) {
+        List<String> sharers = p.getParticipantsAmong(members);
+        if (p.isForAll() || sharers.size() == members.size()) {
+            return "전원";
+        }
+        return String.join("·", sharers);
+    }
+
     private void refreshTable() {
         tableModel.setRowCount(0);
         rowPurchases = data.getPurchasesSortedByDate();
         for (Purchase p : rowPurchases) {
             String settled = p.isSettled() ? p.getSettledDate() + " 정산" : "미정산";
             tableModel.addRow(new Object[]{Boolean.FALSE, p.getDate().toString(), p.getItemName(), p.getBuyer(),
-                    p.getCost(), settled});
+                    p.getCost(), participantsText(p, data.getMembers()), settled});
         }
     }
 }

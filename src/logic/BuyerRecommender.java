@@ -14,6 +14,7 @@ import model.Purchase;
  * 1) 지출 균형 : 아직 정산되지 않은 기록에서 돈을 가장 적게 낸 사람을 추천한다.
  *    → 그 사람이 사면 정산할 금액이 줄어 송금도 줄어든다.
  * 2) 품목 순번 : 지출이 같으면(예: 정산 직후 모두 0원) 그 품목을 마지막에 산 사람의 다음 순번을 추천한다.
+ * 추천 대상은 그 품목을 실제로 쓰는 사람(가장 최근 구매의 참여자)으로 한정한다.
  *
  * 여러 품목을 한꺼번에 추천할 때는 소진이 가까운 품목부터 차례로 배정하고,
  * 배정할 때마다 그 품목의 평균 구매 금액을 담당자의 예상 지출에 더한다.
@@ -66,12 +67,13 @@ public class BuyerRecommender {
 
         // 2) 소진이 가까운 품목부터 차례로 배정
         for (String item : itemsByUrgency) {
+            List<String> users = findUsers(item, purchases, members); // 이 품목을 쓰는 사람만 추천 대상
             int min = Integer.MAX_VALUE;
-            for (int value : projected.values()) {
-                min = Math.min(min, value);
+            for (String m : users) {
+                min = Math.min(min, projected.get(m));
             }
             List<String> candidates = new ArrayList<>();
-            for (String m : members) {
+            for (String m : users) {
                 if (projected.get(m) == min) {
                     candidates.add(m);
                 }
@@ -96,11 +98,25 @@ public class BuyerRecommender {
                     reason = "지출이 같아 " + item + " 순번으로 추천 (지난번 구매: " + lastBuyer + ")";
                 }
             }
+            if (users.size() < members.size()) {
+                reason += " / 사용하는 사람 " + String.join("·", users) + " 중";
+            }
 
             result.put(item, new Recommendation(item, chosen, reason));
             projected.merge(chosen, averageCost(item, purchases), Integer::sum);
         }
         return result;
+    }
+
+    /** 해당 품목을 쓰는 사람 = 가장 최근 구매의 참여자 (기록이 없거나 전원이면 룸메이트 전원) */
+    private static List<String> findUsers(String item, List<Purchase> purchases, List<String> members) {
+        Purchase last = null;
+        for (Purchase p : purchases) {
+            if (p.getItemName().equals(item) && (last == null || !p.getDate().isBefore(last.getDate()))) {
+                last = p;
+            }
+        }
+        return last == null ? new ArrayList<>(members) : last.getParticipantsAmong(members);
     }
 
     /** 해당 품목을 가장 최근에 산 사람 (현재 룸메이트 중에서, 없으면 null) */

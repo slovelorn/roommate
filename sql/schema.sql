@@ -25,6 +25,7 @@ create table if not exists purchase (
   buyer varchar(255) NOT NULL,
   cost int NOT NULL,
   purchase_date date NOT NULL,
+  participants varchar(1000) NULL, -- 금액을 나눠 낼 사람 (이름을 쉼표로 연결, NULL이면 전원)
   settled_date date NULL,          -- 정산 완료일 (아직 정산되지 않았으면 NULL)
   primary key (id)
 );

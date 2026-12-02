@@ -234,15 +234,30 @@ public class AppData {
         return BuyerRecommender.recommend(getItemNamesByUrgency(), members, purchases);
     }
 
-    /** 해당 룸메이트가 구매자인 미정산 기록 수 */
-    public int countUnsettledPurchasesBy(String buyer) {
+    /**
+     * 해당 룸메이트가 구매자이거나 참여자로 지정된 미정산 기록 수.
+     * 이런 기록이 있는 사람을 삭제하면 받을 돈 또는 낼 돈이 사라져 정산이 틀어지므로 삭제를 막는 데 사용한다.
+     * (참여자를 지정하지 않은 "전원" 기록은 남은 인원으로 다시 나누므로 세지 않음)
+     */
+    public int countUnsettledInvolving(String name) {
         int count = 0;
         for (Purchase p : getUnsettledPurchases()) {
-            if (p.getBuyer().equals(buyer)) {
+            if (p.getBuyer().equals(name) || p.hasParticipant(name)) {
                 count++;
             }
         }
         return count;
+    }
+
+    /** 미정산 기록을 날짜순(오래된 순)으로 반환 (정산 탭의 선택 목록에 사용) */
+    public List<Purchase> getUnsettledPurchasesSortedByDate() {
+        List<Purchase> result = new ArrayList<>();
+        for (Purchase p : getPurchasesSortedByDate()) {
+            if (!p.isSettled()) {
+                result.add(p);
+            }
+        }
+        return result;
     }
 
     /** 해당 품목의 구매 기록 수 (정산 여부 무관) */
@@ -319,22 +334,27 @@ public class AppData {
     // ---------- 정산 완료 처리 ----------
 
     /**
-     * 현재 미정산인 구매 기록을 모두 정산 완료로 표시한다.
-     * 이후의 정산 금액 계산에서는 이 기록들이 제외된다.
+     * 선택한 구매 기록만 정산 완료로 표시한다. (물품별 선택 정산)
+     * 정산 완료된 기록은 이후의 정산 금액 계산에서 제외되고, 선택하지 않은 기록은 다음 정산에 남는다.
      * @return 정산 완료로 처리한 기록 수 (DB 연결 문제로 처리하지 못했으면 -1)
      */
-    public int settleAll(LocalDate settledDate) {
+    public int settle(List<Purchase> targets, LocalDate settledDate) {
         if (!readyToChange()) {
             return -1;
         }
         int count = 0;
         for (Purchase p : purchases) {
-            if (!p.isSettled()) {
+            if (!p.isSettled() && targets.contains(p)) {
                 p.markSettled(settledDate);
                 count++;
             }
         }
         DataStorage.savePurchases(purchases);
         return count;
+    }
+
+    /** 현재 미정산인 구매 기록을 모두 정산 완료로 표시한다. */
+    public int settleAll(LocalDate settledDate) {
+        return settle(getUnsettledPurchases(), settledDate);
     }
 }

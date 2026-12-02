@@ -81,6 +81,11 @@ public class MemberItemPanel extends JPanel implements Refreshable {
             JOptionPane.showMessageDialog(this, "이름을 입력하세요.");
             return;
         }
+        if (name.contains(",")) {
+            // 구매 기록의 참여자를 쉼표로 이어 저장하므로 이름에 쉼표가 있으면 구분할 수 없음
+            JOptionPane.showMessageDialog(this, "이름에 쉼표(,)는 사용할 수 없습니다.");
+            return;
+        }
         if (data.hasMember(name)) {
             JOptionPane.showMessageDialog(this, "이미 등록된 룸메이트입니다.");
             return;
@@ -112,17 +117,17 @@ public class MemberItemPanel extends JPanel implements Refreshable {
     }
 
     private void deleteMembers(List<String> names) {
-        // 결제한 미정산 기록이 있는 사람은 삭제 시 그 금액을 돌려받을 사람이 사라져 정산이 틀어진다.
+        // 미정산 기록의 구매자(받을 돈이 있음)나 참여자(낼 돈이 있음)를 삭제하면 정산이 틀어진다.
         List<String> blocked = new ArrayList<>();
         for (String name : names) {
-            int count = data.countUnsettledPurchasesBy(name);
+            int count = data.countUnsettledInvolving(name);
             if (count > 0) {
-                blocked.add(name + " (미정산 결제 " + count + "건)");
+                blocked.add(name + " (결제 또는 참여한 미정산 기록 " + count + "건)");
             }
         }
         if (!blocked.isEmpty()) {
             JOptionPane.showMessageDialog(this,
-                    "다음 룸메이트는 결제한 미정산 구매 기록이 있어 삭제할 수 없습니다.\n\n"
+                    "다음 룸메이트는 결제했거나 참여한 미정산 구매 기록이 있어 삭제할 수 없습니다.\n\n"
                             + toLines(blocked)
                             + "\n[정산] 탭에서 정산을 완료한 뒤 삭제하세요.",
                     "삭제할 수 없음", JOptionPane.WARNING_MESSAGE);

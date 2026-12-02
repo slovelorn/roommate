@@ -7,6 +7,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import model.Item;
@@ -57,7 +58,7 @@ public class DataStorage {
              Statement stmt = conn.createStatement()) {
             stmt.executeQuery("select name from member limit 1").close();
             stmt.executeQuery("select name from item limit 1").close();
-            stmt.executeQuery("select item_name, buyer, cost, purchase_date, settled_date from purchase limit 1").close();
+            stmt.executeQuery("select item_name, buyer, cost, purchase_date, participants, settled_date from purchase limit 1").close();
             return null;
         } catch (ClassNotFoundException | SQLException e) {
             return describe(e);
@@ -79,9 +80,17 @@ public class DataStorage {
                     return "roommate 데이터베이스가 없습니다. sql/schema.sql을 실행하세요.";
                 case 1146:
                     return "필요한 테이블이 없습니다. sql/schema.sql을 실행하세요.";
-                case 1054:
-                    return "DB 구조가 최신이 아닙니다. (purchase 테이블에 settled_date 칸이 없음)\n"
-                            + "MySQL에서 다음을 실행하세요: alter table roommate.purchase add column settled_date date NULL;";
+                case 1054: {
+                    // 없는 칸 이름은 오류 메시지에 들어 있음 (예: Unknown column 'participants')
+                    String msg = se.getMessage() == null ? "" : se.getMessage();
+                    String column = msg.contains("participants") ? "participants varchar(1000) NULL"
+                            : msg.contains("settled_date") ? "settled_date date NULL" : null;
+                    if (column == null) {
+                        return "DB 구조가 최신이 아닙니다. sql/schema.sql과 비교해 보세요. (" + msg + ")";
+                    }
+                    return "DB 구조가 최신이 아닙니다. (purchase 테이블에 " + column.split(" ")[0] + " 칸이 없음)\n"
+                            + "MySQL에서 다음을 실행하세요: alter table roommate.purchase add column " + column + ";";
+                }
                 default:
                     if (state.startsWith("08")) {
                         return "MySQL 서버에 연결할 수 없습니다. MySQL이 실행 중인지 확인하세요.";
@@ -172,7 +181,8 @@ public class DataStorage {
     }
 
     // ---------- 구매 기록 ----------
-    // 컬럼: 품목명(item_name), 구매자(buyer), 금액(cost), 날짜(purchase_date), 정산 완료일(settled_date, 미정산이면 null)
+    // 컬럼: 품목명(item_name), 구매자(buyer), 금액(cost), 날짜(purchase_date),
+    //       참여자(participants, 이름을 쉼표로 연결, 전원이면 null), 정산 완료일(settled_date, 미정산이면 null)
 
     /** @return 저장 성공 여부 */
     public static boolean savePurchases(List<Purchase> purchases) {
@@ -181,10 +191,11 @@ public class DataStorage {
             conn.setAutoCommit(false); // 저장 도중 오류가 나면 기존 데이터를 유지
             stmt.executeUpdate("delete from purchase");
             for (Purchase p : purchases) {
+                String participants = p.isForAll() ? "null" : "'" + escape(String.join(",", p.getParticipants())) + "'";
                 String settled = p.isSettled() ? "'" + p.getSettledDate() + "'" : "null";
-                stmt.executeUpdate("insert into purchase(item_name, buyer, cost, purchase_date, settled_date) values('"
+                stmt.executeUpdate("insert into purchase(item_name, buyer, cost, purchase_date, participants, settled_date) values('"
                         + escape(p.getItemName()) + "','" + escape(p.getBuyer()) + "',"
-                        + p.getCost() + ",'" + p.getDate() + "'," + settled + ")");
+                        + p.getCost() + ",'" + p.getDate() + "'," + participants + "," + settled + ")");
             }
             conn.commit();
             return success();
@@ -198,15 +209,20 @@ public class DataStorage {
         try (Connection conn = getConnection();
              Statement stmt = conn.createStatement();
              ResultSet result = stmt.executeQuery(
-                     "select item_name, buyer, cost, purchase_date, settled_date from purchase order by id")) {
+                     "select item_name, buyer, cost, purchase_date, participants, settled_date from purchase order by id")) {
             while (result.next()) {
                 String itemName = result.getString("item_name");
                 String buyer = result.getString("buyer");
                 int cost = result.getInt("cost");
                 LocalDate date = LocalDate.parse(result.getString("purchase_date"));
+                String participantsText = result.getString("participants"); // 전원이면 null
+                List<String> participants = new ArrayList<>();
+                if (participantsText != null && !participantsText.isBlank()) {
+                    participants.addAll(Arrays.asList(participantsText.split(",")));
+                }
                 String settledText = result.getString("settled_date"); // 미정산이면 null
                 LocalDate settledDate = (settledText == null) ? null : LocalDate.parse(settledText);
-                purchases.add(new Purchase(itemName, buyer, cost, date, settledDate));
+                purchases.add(new Purchase(itemName, buyer, cost, date, participants, settledDate));
             }
         } catch (ClassNotFoundException | SQLException e) {
             System.out.println("구매 기록 불러오기 중 오류: " + e.getMessage());

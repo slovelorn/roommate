@@ -11,7 +11,7 @@ import model.Purchase;
 
 /**
  * 공동 지출을 정산하는 엔진.
- * - calculatePaid / calculateShouldPay : 1/N 기준 지출 현황 계산
+ * - calculatePaid / calculateShouldPay : 지출 현황 계산 (구매마다 그 구매의 참여자끼리 1/N)
  * - settleMinCashFlow : 그리디(Greedy) 알고리즘으로 최소 송금 횟수 정산
  *   (각 단계에서 가장 많이 받을 사람과 가장 많이 줘야 할 사람을 매칭하여 상계 처리)
  */
@@ -35,21 +35,42 @@ public class SettlementEngine {
         }
     }
 
-    /** 전체 지출을 인원수로 나눠 각자 부담해야 할 금액(1/N) 계산 */
+    /**
+     * 각자 부담해야 할 금액 계산.
+     * 구매마다 "그 구매의 참여자"끼리 금액을 1/N로 나눈 뒤 사람별로 더한다.
+     * (참여자를 지정하지 않은 구매는 룸메이트 전원이 나눈다)
+     *
+     * 나누어떨어지지 않는 나머지(원 단위)는 버리지 않는다.
+     * - 구매자가 참여자이면 구매자가 나머지를 부담 (이미 돈을 낸 사람이라 받을 돈이 조금 줄어들 뿐)
+     * - 구매자가 참여자가 아니면(대신 사 준 경우) 참여자 등록 순서대로 1원씩 부담
+     * → 모든 사람의 부담액 합계 = 구매 금액 합계 (정산 금액이 정확히 맞아떨어짐)
+     */
     public static Map<String, Integer> calculateShouldPay(List<Purchase> purchases, List<String> members) {
-        int total = 0;
-        for (Purchase p : purchases) {
-            total += p.getCost();
-        }
-        int share = total / members.size();
-
         Map<String, Integer> shouldPay = new HashMap<>();
         for (String m : members) {
-            shouldPay.put(m, share);
+            shouldPay.put(m, 0);
+        }
+
+        for (Purchase p : purchases) {
+            List<String> sharers = p.getParticipantsAmong(members);
+            int count = sharers.size();
+            int base = p.getCost() / count;
+            int remainder = p.getCost() % count;
+
+            for (String m : sharers) {
+                shouldPay.merge(m, base, Integer::sum);
+            }
+            if (remainder > 0) {
+                if (sharers.contains(p.getBuyer())) {
+                    shouldPay.merge(p.getBuyer(), remainder, Integer::sum);
+                } else {
+                    for (int i = 0; i < remainder; i++) {
+                        shouldPay.merge(sharers.get(i), 1, Integer::sum);
+                    }
+                }
+            }
         }
         return shouldPay;
-        // 참고: total이 인원수로 나누어떨어지지 않으면 나머지는 버려진다.
-        // (확장 아이디어: 나머지를 먼저 결제한 사람에게 1원씩 배분하는 방식으로 보완 가능)
     }
 
     /** 각자 실제로 결제한 금액 합산 */
