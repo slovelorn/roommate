@@ -57,7 +57,7 @@ public class DataStorage {
         try (Connection conn = getConnection();
              Statement stmt = conn.createStatement()) {
             stmt.executeQuery("select name from member limit 1").close();
-            stmt.executeQuery("select name from item limit 1").close();
+            stmt.executeQuery("select name, category, favorite from item limit 1").close();
             stmt.executeQuery("select item_name, buyer, cost, purchase_date, participants, settled_date from purchase limit 1").close();
             return null;
         } catch (ClassNotFoundException | SQLException e) {
@@ -83,13 +83,18 @@ public class DataStorage {
                 case 1054: {
                     // 없는 칸 이름은 오류 메시지에 들어 있음 (예: Unknown column 'participants')
                     String msg = se.getMessage() == null ? "" : se.getMessage();
-                    String column = msg.contains("participants") ? "participants varchar(1000) NULL"
-                            : msg.contains("settled_date") ? "settled_date date NULL" : null;
-                    if (column == null) {
-                        return "DB 구조가 최신이 아닙니다. sql/schema.sql과 비교해 보세요. (" + msg + ")";
+                    String[][] columns = {   // {칸 이름, 테이블, 추가할 칸 정의}
+                            {"participants", "purchase", "participants varchar(1000) NULL"},
+                            {"settled_date", "purchase", "settled_date date NULL"},
+                            {"category", "item", "category varchar(50) NULL"},
+                            {"favorite", "item", "favorite boolean NOT NULL DEFAULT false"}};
+                    for (String[] c : columns) {
+                        if (msg.contains(c[0])) {
+                            return "DB 구조가 최신이 아닙니다. (" + c[1] + " 테이블에 " + c[0] + " 칸이 없음)\n"
+                                    + "MySQL에서 다음을 실행하세요: alter table roommate." + c[1] + " add column " + c[2] + ";";
+                        }
                     }
-                    return "DB 구조가 최신이 아닙니다. (purchase 테이블에 " + column.split(" ")[0] + " 칸이 없음)\n"
-                            + "MySQL에서 다음을 실행하세요: alter table roommate.purchase add column " + column + ";";
+                    return "DB 구조가 최신이 아닙니다. sql/schema.sql과 비교해 보세요. (" + msg + ")";
                 }
                 default:
                     if (state.startsWith("08")) {
@@ -157,7 +162,8 @@ public class DataStorage {
             conn.setAutoCommit(false); // 저장 도중 오류가 나면 기존 데이터를 유지
             stmt.executeUpdate("delete from item");
             for (Item item : items) {
-                stmt.executeUpdate("insert into item(name) values('" + escape(item.getName()) + "')");
+                stmt.executeUpdate("insert into item(name, category, favorite) values('" + escape(item.getName()) + "','"
+                        + escape(item.getCategory()) + "'," + item.isFavorite() + ")");
             }
             conn.commit();
             return success();
@@ -170,9 +176,10 @@ public class DataStorage {
         List<Item> items = new ArrayList<>();
         try (Connection conn = getConnection();
              Statement stmt = conn.createStatement();
-             ResultSet result = stmt.executeQuery("select name from item order by id")) {
+             ResultSet result = stmt.executeQuery("select name, category, favorite from item order by id")) {
             while (result.next()) {
-                items.add(new Item(result.getString("name")));
+                // 카테고리를 정하지 않은 예전 품목(null)은 "기타"로 불러옴
+                items.add(new Item(result.getString("name"), result.getString("category"), result.getBoolean("favorite")));
             }
         } catch (ClassNotFoundException | SQLException e) {
             System.out.println("품목 불러오기 중 오류: " + e.getMessage());

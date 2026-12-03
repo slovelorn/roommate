@@ -125,6 +125,70 @@ public class AppData {
         return members.contains(name);
     }
 
+    /** 이름으로 품목 찾기 (없으면 null) */
+    public Item getItem(String name) {
+        for (Item item : items) {
+            if (item.getName().equals(name)) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    /** 품목의 카테고리 (삭제된 품목 등 찾을 수 없으면 "기타") */
+    public String getCategoryOf(String itemName) {
+        Item item = getItem(itemName);
+        return item == null ? Item.DEFAULT_CATEGORY : item.getCategory();
+    }
+
+    /**
+     * 구매 입력용 품목 이름 목록. 자주 사는 품목이 위로 오도록 정렬한다.
+     * 정렬 기준 : 즐겨찾기 먼저 → 구매 횟수가 많은 순 → 등록 순서
+     * @param category 이 카테고리의 품목만 (null이면 전체)
+     */
+    public List<String> getItemNamesForPurchase(String category) {
+        List<Item> sorted = new ArrayList<>();
+        for (Item item : items) {
+            if (category == null || item.getCategory().equals(category)) {
+                sorted.add(item);
+            }
+        }
+        // List.sort는 같은 값끼리 원래 순서(등록 순서)를 유지한다
+        sorted.sort((a, b) -> {
+            if (a.isFavorite() != b.isFavorite()) {
+                return a.isFavorite() ? -1 : 1;
+            }
+            return countPurchasesOf(b.getName()) - countPurchasesOf(a.getName());
+        });
+        List<String> names = new ArrayList<>();
+        for (Item item : sorted) {
+            names.add(item.getName());
+        }
+        return names;
+    }
+
+    /** 즐겨찾기한 품목 이름 (구매 횟수가 많은 순) */
+    public List<String> getFavoriteItemNames() {
+        List<String> result = new ArrayList<>();
+        for (String name : getItemNamesForPurchase(null)) {
+            if (getItem(name).isFavorite()) {
+                result.add(name);
+            }
+        }
+        return result;
+    }
+
+    /** 해당 품목의 가장 최근 구매 기록 (없으면 null) — 즐겨찾기 버튼으로 금액·참여자를 채울 때 사용 */
+    public Purchase getLastPurchaseOf(String itemName) {
+        Purchase last = null;
+        for (Purchase p : purchases) {
+            if (p.getItemName().equals(itemName) && (last == null || !p.getDate().isBefore(last.getDate()))) {
+                last = p;
+            }
+        }
+        return last;
+    }
+
     public boolean hasItem(String name) {
         for (Item item : items) {
             if (item.getName().equals(name)) {
@@ -284,10 +348,36 @@ public class AppData {
     }
 
     public boolean addItem(String name) {
+        return addItem(name, Item.DEFAULT_CATEGORY);
+    }
+
+    public boolean addItem(String name, String category) {
         if (!readyToChange()) {
             return false;
         }
-        items.add(new Item(name));
+        items.add(new Item(name, category, false));
+        DataStorage.saveItems(items);
+        return true;
+    }
+
+    // ---------- 품목 정보 변경 (즐겨찾기 / 카테고리, 변경 즉시 DB에 저장) ----------
+
+    public boolean setFavorite(String itemName, boolean favorite) {
+        Item item = getItem(itemName);
+        if (item == null || !readyToChange()) {
+            return false;
+        }
+        item.setFavorite(favorite);
+        DataStorage.saveItems(items);
+        return true;
+    }
+
+    public boolean setCategory(String itemName, String category) {
+        Item item = getItem(itemName);
+        if (item == null || !readyToChange()) {
+            return false;
+        }
+        item.setCategory(category);
         DataStorage.saveItems(items);
         return true;
     }

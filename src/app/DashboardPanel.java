@@ -11,6 +11,7 @@ import java.awt.event.MouseEvent;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -26,12 +27,13 @@ import javax.swing.table.DefaultTableModel;
 import logic.BuyerRecommender;
 import logic.ConsumptionPredictor;
 import logic.SettlementEngine;
+import model.Item;
 import model.Purchase;
 
 /**
  * [한눈에 보기] 탭 (프로그램 첫 화면).
  * 다른 탭의 핵심 내용을 2 x 2 칸에 요약해서 보여준다.
- * - 현황 요약 / 소진 임박 품목 + 추천 담당자 (D-day순) / 최근 구매 5건 / 정산 요약 (미정산 기록 기준)
+ * - 현황 요약(최근 30일 카테고리별 지출 포함) / 소진 임박 품목 + 추천 담당자 (D-day순) / 최근 구매 5건 / 정산 요약 (미정산 기록 기준)
  * 추천 담당자 칸에 마우스를 올리면 추천 이유가 표시된다.
  */
 public class DashboardPanel extends JPanel implements Refreshable {
@@ -54,6 +56,8 @@ public class DashboardPanel extends JPanel implements Refreshable {
         setBorder(BorderFactory.createEmptyBorder(10, 10, 5, 10));
 
         summaryArea.setEditable(false);
+        summaryArea.setLineWrap(true);       // 카테고리별 지출 줄이 길어지면 줄바꿈
+        summaryArea.setWrapStyleWord(true);
         settlementArea.setEditable(false);
 
         predictionModel = createTableModel(new String[]{"품목", "예상 소진일", "D-day", "상태", "추천 담당자"});
@@ -134,7 +138,8 @@ public class DashboardPanel extends JPanel implements Refreshable {
         sb.append("구매 기록 ").append(data.getPurchases().size()).append("건\n\n");
         sb.append("이번 달(").append(now.getMonthValue()).append("월) 지출 : ")
           .append(String.format("%,d", thisMonth)).append("원\n");
-        sb.append("전체 누적 지출 : ").append(String.format("%,d", total)).append("원\n\n");
+        sb.append("전체 누적 지출 : ").append(String.format("%,d", total)).append("원\n");
+        sb.append("최근 30일 카테고리별 : ").append(categorySpending(30)).append("\n\n");
 
         int unsettledTotal = 0;
         List<Purchase> unsettled = data.getUnsettledPurchases();
@@ -146,6 +151,30 @@ public class DashboardPanel extends JPanel implements Refreshable {
           .append(String.format("%,d", unsettledTotal)).append("원\n");
         sb.append("마지막 정산일 : ").append(lastSettled == null ? "없음" : lastSettled.toString());
         summaryArea.setText(sb.toString());
+    }
+
+    /** 최근 days일 동안의 카테고리별 지출 (예: "생필품 26,000원 · 욕실 16,500원"), 카테고리 목록 순서 */
+    private String categorySpending(int days) {
+        LocalDate from = LocalDate.now().minusDays(days);
+        Map<String, Integer> sums = new LinkedHashMap<>();
+        for (String c : Item.CATEGORIES) {
+            sums.put(c, 0);
+        }
+        for (Purchase p : data.getPurchases()) {
+            if (p.getDate().isAfter(from)) {
+                sums.merge(data.getCategoryOf(p.getItemName()), p.getCost(), Integer::sum);
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, Integer> e : sums.entrySet()) {
+            if (e.getValue() > 0) {
+                if (sb.length() > 0) {
+                    sb.append(" · ");
+                }
+                sb.append(e.getKey()).append(" ").append(String.format("%,d", e.getValue())).append("원");
+            }
+        }
+        return sb.length() == 0 ? "지출 없음" : sb.toString();
     }
 
     // ---------- 소진 임박 품목 ----------

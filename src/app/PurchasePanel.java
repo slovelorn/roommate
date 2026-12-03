@@ -40,9 +40,12 @@ import model.Purchase;
  * [구매 기록] 탭.
  * - 맨 위 : 말로 입력하기 (LLM이 문장을 분석해 아래 입력 폼을 자동으로 채움, llm 패키지)
  * - 가운데 : 구매 기록 입력 폼 (품목·구매자는 콤보박스, 물품을 함께 쓰는 사람(참여자)은 체크박스로 선택)
+ *           · 즐겨찾기 품목은 버튼으로 표시 → 누르면 품목과 최근 구매의 금액·참여자가 채워짐
+ *           · 카테고리를 고르면 그 카테고리의 품목만 품목 목록에 표시
+ *           · 품목 목록은 즐겨찾기 → 구매 횟수가 많은 순으로 정렬 (자주 사는 품목이 위로)
  * - 아래 : 전체 구매 기록 표 (JTable, 열 제목을 클릭하면 정렬)
  *
- * 삭제 방식 : [선택]을 누르면 표 맨 앞에 체크박스 열이 나타나고, 하나 이상 체크하면 [선택 삭제 (N)] 버튼이 나타난다.
+ * 삭제 방식 : [삭제하기]를 누르면 표 맨 앞에 체크박스 열이 나타나고, 하나 이상 체크하면 빨간 [N건 삭제] 버튼이 나타난다.
  *            체크한 행은 붉은 배경으로 강조되며, 이미 정산된 기록은 체크할 수 없다.
  */
 public class PurchasePanel extends JPanel implements Refreshable {
@@ -50,7 +53,11 @@ public class PurchasePanel extends JPanel implements Refreshable {
     private AppData data;
     private Runnable onDataChanged;
 
+    private static final String ALL_CATEGORIES = "전체";
+
+    private JComboBox<String> categoryCombo = new JComboBox<>();
     private JComboBox<String> itemCombo = new JComboBox<>();
+    private JPanel favoritePanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0)); // 즐겨찾기 빠른 선택 버튼
     private JComboBox<String> buyerCombo = new JComboBox<>();
     private JTextField costField = new JTextField(8);
     private JTextField dateField = new JTextField(10);
@@ -69,8 +76,8 @@ public class PurchasePanel extends JPanel implements Refreshable {
     private List<Purchase> rowPurchases = new ArrayList<>(); // 표의 각 행에 해당하는 구매 기록 (삭제 시 사용)
 
     private boolean selectMode;
-    private JButton selectButton = new JButton("선택");
-    private JButton deleteButton = new JButton("선택 삭제");
+    private JButton selectButton = new JButton("삭제하기");
+    private JButton deleteButton = new JButton("삭제");
     private JLabel selectHintLabel = new JLabel(" ");
     private NlInputPanel nlInputPanel;
 
@@ -105,11 +112,30 @@ public class PurchasePanel extends JPanel implements Refreshable {
     }
 
     private JPanel createFormPanel() {
-        JPanel form = new JPanel(new GridLayout(3, 1));
+        JPanel form = new JPanel(new GridLayout(4, 1));
         form.setBorder(BorderFactory.createTitledBorder("구매 기록 입력"));
 
+        // 즐겨찾기 빠른 선택
+        JPanel favoriteRow = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        favoriteRow.add(new JLabel("즐겨찾기"));
+        favoriteRow.add(favoritePanel);
+
+        // 카테고리 → 품목 순서로 선택
+        categoryCombo.addItem(ALL_CATEGORIES);
+        for (String c : Item.CATEGORIES) {
+            categoryCombo.addItem(c);
+        }
+        categoryCombo.addActionListener(new ActionListener() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                reloadItemCombo();
+            }
+        });
+
         JPanel row1 = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        row1.add(new JLabel("품목"));
+        row1.add(new JLabel("카테고리"));
+        row1.add(categoryCombo);
+        row1.add(new JLabel("   품목"));
         row1.add(itemCombo);
         row1.add(new JLabel("   구매자"));
         row1.add(buyerCombo);
@@ -129,6 +155,7 @@ public class PurchasePanel extends JPanel implements Refreshable {
         });
         row2.add(addButton);
 
+        form.add(favoriteRow);
         form.add(row1);
         JPanel participantRow = new JPanel(new FlowLayout(FlowLayout.LEFT));
         participantRow.add(new JLabel("사용하는 사람"));
@@ -210,6 +237,7 @@ public class PurchasePanel extends JPanel implements Refreshable {
             }
         });
         selectHintLabel.setForeground(Color.GRAY);
+        deleteButton.setForeground(new Color(200, 30, 30)); // 되돌릴 수 없는 동작이라 빨간 글씨
 
         JPanel bottom = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         bottom.add(selectHintLabel);
@@ -258,11 +286,11 @@ public class PurchasePanel extends JPanel implements Refreshable {
 
     private void updateSelectionBar() {
         int count = getCheckedPurchases().size();
-        selectButton.setText(selectMode ? "취소" : "선택");
-        deleteButton.setText("선택 삭제 (" + count + ")");
+        selectButton.setText(selectMode ? "삭제 취소" : "삭제하기");
+        deleteButton.setText(count + "건 삭제");
         deleteButton.setVisible(selectMode && count > 0);
         if (selectMode && count == 0) {
-            selectHintLabel.setText("삭제할 기록을 체크하세요 (정산 완료 기록은 선택 불가)");
+            selectHintLabel.setText("삭제할 기록을 체크하세요 (정산 완료 기록은 삭제 불가)");
         } else {
             selectHintLabel.setText(" ");
         }
@@ -410,7 +438,7 @@ public class PurchasePanel extends JPanel implements Refreshable {
      */
     public void fillForm(String itemName, String buyer, Integer cost, LocalDate date) {
         if (itemName != null) {
-            itemCombo.setSelectedItem(itemName);
+            showItem(itemName);
         }
         if (buyer != null) {
             buyerCombo.setSelectedItem(buyer);
@@ -426,14 +454,8 @@ public class PurchasePanel extends JPanel implements Refreshable {
     @Override
     public void refresh() {
         // 콤보박스 목록 갱신 (기존에 선택한 값은 유지)
-        Object selectedItem = itemCombo.getSelectedItem();
-        itemCombo.removeAllItems();
-        for (Item item : data.getItems()) {
-            itemCombo.addItem(item.getName());
-        }
-        if (selectedItem != null) {
-            itemCombo.setSelectedItem(selectedItem);
-        }
+        reloadItemCombo();
+        refreshFavoriteButtons();
 
         Object selectedBuyer = buyerCombo.getSelectedItem();
         buyerCombo.removeAllItems();
@@ -450,6 +472,73 @@ public class PurchasePanel extends JPanel implements Refreshable {
         }
         refreshTable();
         setSelectMode(false);
+    }
+
+    /** 현재 카테고리의 품목으로 품목 목록을 다시 채운다. (자주 사는 순, 기존에 고른 품목은 유지) */
+    private void reloadItemCombo() {
+        Object selected = itemCombo.getSelectedItem();
+        String category = (String) categoryCombo.getSelectedItem();
+        List<String> names = data.getItemNamesForPurchase(ALL_CATEGORIES.equals(category) ? null : category);
+        itemCombo.removeAllItems();
+        for (String name : names) {
+            itemCombo.addItem(name);
+        }
+        if (selected != null && names.contains(selected)) {
+            itemCombo.setSelectedItem(selected);
+        }
+    }
+
+    /** 해당 품목을 품목 목록에서 고른다. 지금 카테고리에 없으면 그 품목의 카테고리로 바꾼다. */
+    private void showItem(String itemName) {
+        if (!data.hasItem(itemName)) {
+            return;
+        }
+        String category = data.getCategoryOf(itemName);
+        String current = (String) categoryCombo.getSelectedItem();
+        if (!ALL_CATEGORIES.equals(current) && !category.equals(current)) {
+            categoryCombo.setSelectedItem(category); // reloadItemCombo가 함께 실행됨
+        }
+        itemCombo.setSelectedItem(itemName);
+    }
+
+    /** 즐겨찾기 품목 버튼을 다시 만든다. */
+    private void refreshFavoriteButtons() {
+        favoritePanel.removeAll();
+        List<String> favorites = data.getFavoriteItemNames();
+        if (favorites.isEmpty()) {
+            JLabel hint = new JLabel("즐겨찾기한 품목이 없습니다. ([룸메이트·품목] 탭에서 품목 앞의 ☆를 누르세요)");
+            hint.setForeground(Color.GRAY);
+            favoritePanel.add(hint);
+        }
+        for (String name : favorites) {
+            JButton button = new JButton("★ " + name);
+            button.addActionListener(new ActionListener() {
+                @Override
+                public void actionPerformed(ActionEvent e) {
+                    quickSelect(name);
+                }
+            });
+            favoritePanel.add(button);
+        }
+        favoritePanel.revalidate();
+        favoritePanel.repaint();
+    }
+
+    /**
+     * 즐겨찾기 버튼을 눌렀을 때 : 품목을 고르고, 가장 최근 구매의 금액과 참여자를 미리 채운다.
+     * (구매자와 구매일은 그대로 — 사용자가 확인 후 [구매 기록 추가]를 눌러야 저장됨)
+     */
+    private void quickSelect(String itemName) {
+        showItem(itemName);
+        Purchase last = data.getLastPurchaseOf(itemName);
+        if (last == null) {
+            return;
+        }
+        costField.setText(String.valueOf(last.getCost()));
+        List<String> sharers = last.getParticipantsAmong(data.getMembers());
+        for (Map.Entry<String, JCheckBox> entry : participantBoxes.entrySet()) {
+            entry.getValue().setSelected(sharers.contains(entry.getKey()));
+        }
     }
 
     /**

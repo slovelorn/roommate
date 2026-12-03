@@ -15,6 +15,8 @@ create table if not exists member (
 create table if not exists item (
   id int NOT NULL AUTO_INCREMENT,
   name varchar(255) NOT NULL,
+  category varchar(50) NULL,                 -- 카테고리 (생필품, 욕실, 주방, 세탁, 식품·간식, 기타)
+  favorite boolean NOT NULL DEFAULT false,   -- 즐겨찾기 여부
   primary key (id),
   unique key name_UNIQUE (name)
 );
