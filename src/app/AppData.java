@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.function.Consumer;
 
 import db.DataStorage;
@@ -296,6 +297,47 @@ public class AppData {
     /** 품목별 구매 담당자 추천 결과 (품목 이름 → 추천). 한눈에 보기와 소진 예측 탭이 같은 결과를 쓴다. */
     public Map<String, BuyerRecommender.Recommendation> getRecommendations() {
         return BuyerRecommender.recommend(getItemNamesByUrgency(), members, purchases);
+    }
+
+    /** 정산 회차 한 번의 요약 (정산일, 건수, 총액) */
+    public static class SettlementRound {
+        public final int number;        // 회차 (가장 오래된 정산이 1회차)
+        public final LocalDate date;    // 정산 완료 처리한 날짜
+        public final int count;         // 그 날 정산한 기록 수
+        public final int total;         // 그 날 정산한 금액 합계
+
+        SettlementRound(int number, LocalDate date, int count, int total) {
+            this.number = number;
+            this.date = date;
+            this.count = count;
+            this.total = total;
+        }
+    }
+
+    /**
+     * 정산 완료 기록을 정산일별로 묶은 회차 목록 (최근 회차가 먼저).
+     * 기록과 금액만으로 계산하므로 룸메이트 구성이 바뀌어도 값이 달라지지 않는다.
+     */
+    public List<SettlementRound> getSettlementRounds() {
+        TreeMap<LocalDate, int[]> byDate = new TreeMap<>(); // 정산일 → [건수, 총액], 날짜순
+        for (Purchase p : purchases) {
+            if (p.isSettled()) {
+                int[] sum = byDate.computeIfAbsent(p.getSettledDate(), d -> new int[2]);
+                sum[0]++;
+                sum[1] += p.getCost();
+            }
+        }
+        List<SettlementRound> rounds = new ArrayList<>();
+        int number = 1;
+        for (Map.Entry<LocalDate, int[]> e : byDate.entrySet()) {
+            rounds.add(0, new SettlementRound(number++, e.getKey(), e.getValue()[0], e.getValue()[1])); // 앞에 넣어 최신순
+        }
+        return rounds;
+    }
+
+    /** 정산 완료된 기록 수 */
+    public int countSettledPurchases() {
+        return purchases.size() - getUnsettledPurchases().size();
     }
 
     /**

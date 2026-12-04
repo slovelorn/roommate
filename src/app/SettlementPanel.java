@@ -32,6 +32,7 @@ import model.Purchase;
  * - 아래 : 선택한 기록만으로 계산한 개인별 지출 현황과 최소 송금 결과 (체크를 바꿀 때마다 바로 다시 계산)
  * 송금을 마친 뒤 [선택한 N건 정산 완료 처리]를 누르면 선택한 기록만 정산 완료로 표시되고,
  * 선택하지 않은 기록은 다음 정산에 남는다.
+ * [지난 정산 회차]를 누르면 지금까지의 정산을 정산일별로 묶은 회차 목록(건수, 총액)을 볼 수 있다.
  */
 public class SettlementPanel extends JPanel implements Refreshable {
 
@@ -68,7 +69,15 @@ public class SettlementPanel extends JPanel implements Refreshable {
                 completeSettlement();
             }
         });
+        JButton roundsButton = new JButton("지난 정산 회차");
+        roundsButton.addActionListener(new ActionListener() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                showSettlementRounds();
+            }
+        });
         bottom.add(completeButton);
+        bottom.add(roundsButton);
         bottom.add(infoLabel);
 
         add(center, BorderLayout.CENTER);
@@ -244,6 +253,45 @@ public class SettlementPanel extends JPanel implements Refreshable {
         JOptionPane.showMessageDialog(this, count + "건을 정산 완료로 처리했습니다.");
         refresh();
         onDataChanged.run();
+    }
+
+    /** 지난 정산 회차 목록(정산일, 건수, 총액)을 작은 창으로 보여 준다. */
+    private void showSettlementRounds() {
+        List<AppData.SettlementRound> rounds = data.getSettlementRounds();
+        if (rounds.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "아직 정산 완료 처리한 기록이 없습니다.", "지난 정산 회차",
+                    JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        JOptionPane.showMessageDialog(this, createRoundsPanel(rounds), "지난 정산 회차", JOptionPane.PLAIN_MESSAGE);
+    }
+
+    /** 회차 목록 표 + 안내 문구 */
+    JPanel createRoundsPanel(List<AppData.SettlementRound> rounds) {
+        DefaultTableModel model = new DefaultTableModel(new String[]{"회차", "정산일", "건수", "총액(원)"}, 0) {
+            @Override
+            public boolean isCellEditable(int row, int column) {
+                return false;
+            }
+        };
+        for (AppData.SettlementRound r : rounds) {
+            model.addRow(new Object[]{r.number + "회차", r.date.toString(), r.count + "건",
+                    String.format("%,d", r.total)});
+        }
+        JTable roundTable = new JTable(model);
+        DefaultTableCellRenderer right = new DefaultTableCellRenderer();
+        right.setHorizontalAlignment(SwingConstants.RIGHT);
+        roundTable.getColumnModel().getColumn(2).setCellRenderer(right);
+        roundTable.getColumnModel().getColumn(3).setCellRenderer(right);
+
+        JScrollPane scroll = new JScrollPane(roundTable);
+        scroll.setPreferredSize(new java.awt.Dimension(380, Math.min(200, 30 + rounds.size() * 18)));
+
+        JPanel panel = new JPanel(new BorderLayout(0, 8));
+        panel.add(scroll, BorderLayout.CENTER);
+        panel.add(new JLabel("<html>회차별 기록은 [구매 기록] 탭에서 <b>정산 완료 기록도 보기</b>를 체크하면<br>"
+                + "확인할 수 있습니다. (정산 열을 누르면 회차별로 모입니다)</html>"), BorderLayout.SOUTH);
+        return panel;
     }
 
     private int total(List<Purchase> purchases) {

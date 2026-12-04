@@ -43,7 +43,9 @@ import model.Purchase;
  *           · 즐겨찾기 품목은 버튼으로 표시 → 누르면 품목과 최근 구매의 금액·참여자가 채워짐
  *           · 카테고리를 고르면 그 카테고리의 품목만 품목 목록에 표시
  *           · 품목 목록은 즐겨찾기 → 구매 횟수가 많은 순으로 정렬 (자주 사는 품목이 위로)
- * - 아래 : 전체 구매 기록 표 (JTable, 열 제목을 클릭하면 정렬)
+ * - 아래 : 구매 기록 표 (JTable, 열 제목을 클릭하면 정렬)
+ *          · 기본은 미정산 기록만 표시, [정산 완료 기록도 보기]를 체크하면 정산 완료 기록도 회색으로 표시
+ *            (정산 완료 기록은 송금의 근거이자 소진 예측 데이터라 삭제하지 않고 화면에서만 숨김)
  *
  * 삭제 방식 : [삭제하기]를 누르면 표 맨 앞에 체크박스 열이 나타나고, 하나 이상 체크하면 빨간 [N건 삭제] 버튼이 나타난다.
  *            체크한 행은 붉은 배경으로 강조되며, 이미 정산된 기록은 체크할 수 없다.
@@ -79,6 +81,8 @@ public class PurchasePanel extends JPanel implements Refreshable {
     private JButton selectButton = new JButton("삭제하기");
     private JButton deleteButton = new JButton("삭제");
     private JLabel selectHintLabel = new JLabel(" ");
+    private JCheckBox showSettledBox = new JCheckBox("정산 완료 기록도 보기"); // 기본은 미정산 기록만 표시
+    private JLabel recordCountLabel = new JLabel(" ");
     private NlInputPanel nlInputPanel;
 
     public PurchasePanel(AppData data, Runnable onDataChanged) {
@@ -244,8 +248,22 @@ public class PurchasePanel extends JPanel implements Refreshable {
         bottom.add(deleteButton);
         bottom.add(selectButton);
 
+        // 정산 완료 기록은 기본으로 숨기고, 필요할 때만 회색으로 함께 표시
+        showSettledBox.setToolTipText("정산 완료 기록은 삭제하지 않고 숨겨 둡니다. 정산 열을 누르면 회차(정산일)별로 모아 볼 수 있습니다.");
+        showSettledBox.addActionListener(new ActionListener() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                refreshTable();
+            }
+        });
+        recordCountLabel.setForeground(Color.GRAY);
+        JPanel top = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        top.add(showSettledBox);
+        top.add(recordCountLabel);
+
         JPanel panel = new JPanel(new BorderLayout());
-        panel.setBorder(BorderFactory.createTitledBorder("전체 구매 기록 (날짜순)"));
+        panel.setBorder(BorderFactory.createTitledBorder("구매 기록 (날짜순)"));
+        panel.add(top, BorderLayout.NORTH);
         panel.add(new JScrollPane(table), BorderLayout.CENTER);
         panel.add(bottom, BorderLayout.SOUTH);
 
@@ -322,7 +340,7 @@ public class PurchasePanel extends JPanel implements Refreshable {
         }
     }
 
-    /** 일반 칸 : 금액은 쉼표로 표시, 체크한 행은 붉은 배경, 선택 모드에서 정산된 기록은 회색 글씨 */
+    /** 일반 칸 : 금액은 쉼표로 표시, 체크한 행은 붉은 배경, 정산 완료 기록은 회색 글씨 */
     private class RowRenderer extends DefaultTableCellRenderer {
         @Override
         public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
@@ -334,7 +352,7 @@ public class PurchasePanel extends JPanel implements Refreshable {
             }
             if (!isSelected) {
                 setBackground(isCheckedRow(row) ? CHECKED_BACKGROUND : table.getBackground());
-                setForeground(selectMode && isSettledRow(row) ? SETTLED_FOREGROUND : table.getForeground());
+                setForeground(isSettledRow(row) ? SETTLED_FOREGROUND : table.getForeground());
             }
             return this;
         }
@@ -568,13 +586,38 @@ public class PurchasePanel extends JPanel implements Refreshable {
         return String.join("·", sharers);
     }
 
+    /** 표를 다시 채운다. "정산 완료 기록도 보기"를 끄면 미정산 기록만 표시한다. (삭제 모드의 체크는 유지) */
     private void refreshTable() {
+        if (table.isEditing()) {
+            table.getCellEditor().stopCellEditing();
+        }
+        List<Purchase> checked = getCheckedPurchases();
+        boolean showSettled = showSettledBox.isSelected();
+
         tableModel.setRowCount(0);
-        rowPurchases = data.getPurchasesSortedByDate();
-        for (Purchase p : rowPurchases) {
+        rowPurchases = new ArrayList<>();
+        int unsettledCount = 0;
+        int settledCount = 0;
+        for (Purchase p : data.getPurchasesSortedByDate()) {
+            if (p.isSettled()) {
+                settledCount++;
+                if (!showSettled) {
+                    continue; // 정산 완료 기록은 숨김 (DB에는 그대로 보관)
+                }
+            } else {
+                unsettledCount++;
+            }
+            rowPurchases.add(p);
             String settled = p.isSettled() ? p.getSettledDate() + " 정산" : "미정산";
-            tableModel.addRow(new Object[]{Boolean.FALSE, p.getDate().toString(), p.getItemName(), p.getBuyer(),
+            tableModel.addRow(new Object[]{checked.contains(p), p.getDate().toString(), p.getItemName(), p.getBuyer(),
                     p.getCost(), participantsText(p, data.getMembers()), settled});
         }
+
+        String text = "미정산 " + unsettledCount + "건";
+        if (settledCount > 0) {
+            text += showSettled ? " · 정산 완료 " + settledCount + "건 (회색)" : " · 정산 완료 " + settledCount + "건 숨김";
+        }
+        recordCountLabel.setText(text);
+        updateSelectionBar();
     }
 }
