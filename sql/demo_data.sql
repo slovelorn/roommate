@@ -4,9 +4,11 @@
 --
 -- 사용법
 --   1) 프로그램을 먼저 종료한다. (켜 둔 채로 실행하면 프로그램이 이전 데이터로 다시 덮어씀)
---   2) 이 파일을 실행한다.
---      cmd : mysql -u root -p --default-character-set=utf8mb4 < demo_data.sql
---   3) 프로그램을 실행한다.
+--   2) MySQL 8.0 Command Line Client를 열고 비밀번호를 입력한 뒤, mysql> 에서 아래 두 줄을 입력한다.
+--        charset utf8mb4
+--        source C:/경로/ROOMMATE/sql/demo_data.sql
+--      (경로의 \ 는 / 로 쓴다. charset을 빼면 한글이 들어간 줄에서 ERROR 1366이 난다)
+--   3) 마지막에 확인 표가 출력되면 프로그램을 실행한다.
 --
 -- 기준 날짜
 --   - 모든 날짜는 @d(기본값: 실행한 날)를 기준으로 계산하므로, 언제 실행해도 아래와 같은 화면이 나온다.
