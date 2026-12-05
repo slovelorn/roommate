@@ -227,7 +227,7 @@
 | MySQL 서버가 꺼져 있음 | MySQL이 실행 중인지 확인 |
 | 아이디·비밀번호 오류 | `db/DataStorage.java`의 ID, PW 확인 |
 | DB·테이블 없음 | `sql/schema.sql` 실행 |
-| 필요한 칸 없음 (이전 버전 DB) | 오류 창에 표시되는 `alter table …` 한 줄 실행 |
+| 필요한 칸 없음 (최신 `schema.sql` 이전에 만든 DB) | 오류 창에 표시되는 `alter table …` 한 줄 실행 ([실행 방법 › 2. DB 생성](#2-db-생성) 참고) |
 | JDBC 드라이버 없음 | Build Path에서 mysql-connector-j 확인 |
 
 ---
@@ -293,18 +293,32 @@ Eclipse에서 **File → Import → Existing Projects into Workspace**로 프로
 
 ### 2. DB 생성
 
-MySQL Workbench 또는 cmd에서 `sql/schema.sql`을 **처음 한 번** 실행합니다.
-
-```bash
-mysql -u root -p < sql/schema.sql
-```
-
-이전 버전으로 DB를 이미 만들어 쓰고 있다면, 새로 추가된 칸만 한 번 추가합니다. (이미 있는 칸은 `Duplicate column name` 메시지가 나오며 그대로 유지됩니다)
+`sql/schema.sql`을 **처음 한 번** 실행합니다.
+시작 메뉴의 **MySQL 8.0 Command Line Client**를 열고 비밀번호를 입력한 뒤, `mysql>`에서 아래 두 줄을 입력합니다.
 
 ```sql
-alter table roommate.purchase add column participants varchar(1000) NULL;
-alter table roommate.item add column category varchar(50) NULL, add column favorite boolean NOT NULL DEFAULT false;
+charset utf8mb4
+source C:/경로/ROOMMATE/sql/schema.sql
 ```
+
+- 경로는 프로젝트 폴더의 실제 위치로 바꾸고, `\` 대신 `/`를 씁니다. (Eclipse에서 파일 우클릭 → Properties → Location으로 확인)
+- `charset utf8mb4`는 한글을 UTF-8로 주고받도록 설정하는 명령입니다. 빼면 윈도우 기본값(euckr)으로 읽혀 한글이 들어간 줄에서 `ERROR 1366`이 납니다.
+- MySQL Workbench에서 파일을 열어 실행해도 됩니다.
+
+> 처음 설치하는 경우에는 위 한 번으로 끝입니다. 아래는 **예전에 받은 `schema.sql`로 DB를 이미 만들어 쓰고 있는 경우**에만 해당합니다.
+
+`schema.sql`은 테이블이 이미 있으면 다시 만들지 않으므로(`create table if not exists`), 나중에 추가된 칸은 직접 한 번 추가해야 합니다.
+DB를 만든 시점(GitHub에서 `schema.sql`을 받은 커밋 날짜)에 따라 아래 표에서 해당하는 줄을 **모두** 실행합니다.
+
+| DB를 만든 시점 (GitHub 커밋 기준) | 없는 칸 | 실행할 SQL |
+|---|---|---|
+| 2026.11.16 이전 | 정산 완료일 `purchase.settled_date` | `alter table roommate.purchase add column settled_date date NULL;` |
+| 2026.12.02 이전 | 구매별 참여자 `purchase.participants` | `alter table roommate.purchase add column participants varchar(1000) NULL;` |
+| 2026.12.03 이전 | 카테고리·즐겨찾기 `item.category`, `item.favorite` | `alter table roommate.item add column category varchar(50) NULL, add column favorite boolean NOT NULL DEFAULT false;` |
+
+- 예) 11월 20일에 DB를 만들었다면 아래 두 줄(12.02, 12.03)을 실행합니다.
+- 이미 있는 칸을 추가하면 `Duplicate column name` 메시지만 나오고 데이터는 그대로 유지되므로, 잘 모르겠다면 세 줄을 모두 실행해도 됩니다.
+- 칸이 빠진 상태로 프로그램을 실행하면 오류 창과 하단 상태 표시줄에 실행할 `alter table` 문이 표시됩니다.
 
 ### 3. DB 계정 설정
 
@@ -335,15 +349,14 @@ API 키는 코드에 넣지 않고 환경변수 `SUNMOON_API_KEY`로 읽습니�
 
 > ⚠️ **기존 룸메이트·품목·구매 기록이 모두 지워집니다.** 프로그램을 **종료한 상태**에서 실행하세요. (켜 둔 채로 실행하면 프로그램이 이전 데이터로 다시 덮어씁니다)
 
-```bash
-mysql -u root -p --default-character-set=utf8mb4 < sql/demo_data.sql
-```
-
-MySQL에 이미 접속한 상태(`mysql>`)라면 경로를 슬래시(`/`)로 바꿔 `source`로 실행합니다.
+DB 생성 때와 같이 **MySQL 8.0 Command Line Client**의 `mysql>`에서 실행합니다.
 
 ```sql
+charset utf8mb4
 source C:/경로/ROOMMATE/sql/demo_data.sql
 ```
+
+마지막에 룸메이트·품목·구매 기록 확인 표가 출력되면 성공입니다. (cmd 화면에서는 표의 한글이 깨져 보일 수 있지만 DB에는 정상으로 저장되며, 프로그램에서는 바르게 표시됩니다)
 
 모든 구매일은 파일 위쪽의 기준 날짜(`@d`, 기본값은 실행한 날)로부터 계산되므로 **언제 실행해도 같은 화면**이 나옵니다.
 
